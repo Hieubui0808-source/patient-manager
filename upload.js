@@ -9,13 +9,13 @@ function uploadPickerMarkup(id,video=false,single=false){
  return '<div class="upload-picker" id="'+id+'"><div class="upload-pick-buttons"><label class="upload-pick"><input type="file" data-pick="photo" accept="image/*" '+(single?'':'multiple')+'><b>＋ '+(single?'Chọn ảnh':'Thêm ảnh')+'</b><small>Thư viện ảnh / Tệp</small></label>'+(video?'<label class="upload-pick"><input type="file" data-pick="video" accept="video/*,.mov,.mp4" multiple><b>＋ Thêm video</b><small>MOV / MP4</small></label>':'')+'</div><div class="upload-summary" aria-live="polite"></div><div class="upload-list"></div><button type="button" class="alt upload-clear" hidden>Xóa lựa chọn</button><div class="upload-progress" hidden><progress max="100" value="0"></progress><small role="status"></small></div></div>';
 }
 function releaseUploadEntry(e){if(e.url){URL.revokeObjectURL(e.url);e.url=null}}
-function disposeUploadPicker(s){for(const e of s.entries)releaseUploadEntry(e);if(s.preview?.open)s.preview.close()}
+function disposeUploadPicker(s){for(const input of s.el.querySelectorAll('[data-pick]'))endNativeMediaPicker(input);for(const e of s.entries)releaseUploadEntry(e);if(s.preview?.open)s.preview.close()}
 function mountUploadPicker(id,saveId,single=false){
  const el=$(id),save=$(saveId);if(!el||!save)return;
  const previous=uploadPickers.get(id);if(previous)disposeUploadPicker(previous);
  const s={el,save,entries:[],single,busy:false,preview:null};uploadPickers.set(id,s);
- el.querySelectorAll('[data-pick]').forEach(input=>input.addEventListener('change',async()=>{
-  const files=Array.from(input.files||[]);input.value='';if(!files.length||s.busy)return;
+ el.querySelectorAll('[data-pick]').forEach(input=>{input.addEventListener('click',()=>beginNativeMediaPicker(input));input.addEventListener('cancel',()=>endNativeMediaPicker(input));input.addEventListener('change',async()=>{
+  const files=Array.from(input.files||[]);input.value='';endNativeMediaPicker(input);if(secret)faceTimer();if(!files.length||s.busy)return;
   if(single){s.entries.forEach(releaseUploadEntry);s.entries=[]}
   const incoming=(single?files.slice(-1):files).map(file=>({file,video:input.dataset.pick==='video',pending:true,error:'',url:null}));
   s.entries.push(...incoming);paintUploadPicker(s);
@@ -24,8 +24,8 @@ function mountUploadPicker(id,saveId,single=false){
    catch(err){e.error=err.message||String(err)}
    finally{e.pending=false}
   }
-  if(s.el.isConnected)paintUploadPicker(s)
- }));
+  if(s.el.isConnected)paintUploadPicker(s);if(secret)faceTimer()
+ })});
  el.querySelector('.upload-list').addEventListener('click',ev=>{
   const button=ev.target.closest('button[data-entry]');if(!button||s.busy)return;const i=Number(button.dataset.entry),e=s.entries[i];if(!e)return;
   if(button.dataset.action==='remove'){releaseUploadEntry(e);s.entries.splice(i,1);paintUploadPicker(s)}
@@ -56,7 +56,7 @@ function uploadProgress(id,label,done,total,indeterminate=false){
  if(indeterminate)bar.removeAttribute('value');else bar.value=total?Math.round(done/total*100):0
 }
 function finishUploadPicker(id,clear=false){
- const s=uploadPickers.get(id);if(!s||!s.el.isConnected)return;
+ if(secret)faceTimer();const s=uploadPickers.get(id);if(!s||!s.el.isConnected)return;
  if(clear){s.entries.forEach(releaseUploadEntry);s.entries=[]}s.busy=false;s.el.querySelector('.upload-progress').hidden=true;paintUploadPicker(s)
 }
 const uploadObserver=new MutationObserver(()=>{for(const [id,s] of uploadPickers)if(!s.el.isConnected){disposeUploadPicker(s);uploadPickers.delete(id)}});
@@ -64,8 +64,9 @@ uploadObserver.observe(document.getElementById('view'),{childList:true,subtree:t
 
 const savedImages=new Map();
 function savedImageMarkup(index,alt,cover){return '<div class="saved-image'+(cover?' album-cover':'')+'" data-saved-image="'+index+'"><img alt="'+esc(alt)+'" hidden><div class="saved-fallback" hidden>Không xem được ảnh. <a>Tải gốc</a></div></div>'}
-function showSavedImage(el){const item=savedImages.get(el);if(!item||item.url||!el.isConnected)return;try{item.url=mediaObjectURL(item.p);const img=el.querySelector('img'),fallback=el.querySelector('.saved-fallback'),link=fallback.querySelector('a');link.href=item.url;link.download='anh-goc.'+(item.p.mime==='image/jpeg'?'jpg':item.p.mime.split('/')[1]);img.onerror=()=>{img.hidden=true;fallback.hidden=false};img.onload=()=>{img.hidden=false};img.src=item.url}catch(e){el.querySelector('.saved-fallback').textContent='Không đọc được ảnh';el.querySelector('.saved-fallback').hidden=false}}
-const savedImageObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){savedImageObserver.unobserve(e.target);showSavedImage(e.target)}},{rootMargin:'180px'}):null;
+function releaseSavedImage(el,item){if(!item?.url)return;const img=el.querySelector('img'),fallback=el.querySelector('.saved-fallback');img.onload=img.onerror=null;img.removeAttribute('src');img.hidden=true;fallback.hidden=true;fallback.querySelector('a')?.removeAttribute('href');URL.revokeObjectURL(item.url);item.url=null}
+function showSavedImage(el){const item=savedImages.get(el);if(!item||item.url||!el.isConnected)return;try{item.url=mediaObjectURL(item.p);const img=el.querySelector('img'),fallback=el.querySelector('.saved-fallback'),link=fallback.querySelector('a');if(!link)return;const current=item.url;link.href=current;link.download='anh-goc.'+(item.p.mime==='image/jpeg'?'jpg':item.p.mime.split('/')[1]);img.onerror=()=>{if(item.url===current){img.hidden=true;fallback.hidden=false}};img.onload=()=>{if(item.url===current){img.hidden=false;fallback.hidden=true}};img.src=current}catch(e){el.querySelector('.saved-fallback').hidden=false}}
+const savedImageObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting)showSavedImage(e.target);else releaseSavedImage(e.target,savedImages.get(e.target))}},{rootMargin:'180px'}):null;
 function mountSavedImages(root,images){for(const el of root.querySelectorAll('[data-saved-image]')){if(savedImages.has(el))continue;const p=images[Number(el.dataset.savedImage)];if(!p||isVideo(p))continue;savedImages.set(el,{p,url:null});if(savedImageObserver)savedImageObserver.observe(el);else showSavedImage(el)}}
-const savedCleanup=new MutationObserver(()=>{for(const [el,item] of savedImages)if(!el.isConnected){savedImageObserver?.unobserve(el);if(item.url)URL.revokeObjectURL(item.url);savedImages.delete(el)}});
+const savedCleanup=new MutationObserver(()=>{for(const [el,item] of savedImages)if(!el.isConnected){savedImageObserver?.unobserve(el);releaseSavedImage(el,item);savedImages.delete(el)}});
 savedCleanup.observe(document.getElementById('view'),{childList:true,subtree:true});
